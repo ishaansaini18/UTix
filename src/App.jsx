@@ -8,7 +8,7 @@ import {
   About,
   Contact,
   EventDetails,
-  Events,
+ Events,
   Home,
   Host,
   Login,
