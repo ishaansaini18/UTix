@@ -12,13 +12,22 @@ export function formatDate(date) {
   });
 }
 
-export function EventCard({ event, onBook }) {
+function isUpcoming(event) {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  return event.date >= today;
+}
+
+export function EventCard({ event, wishlisted, onWishlistToggle }) {
+  const upcoming = isUpcoming(event);
   return (
-    <article className="event-card">
-      <div className={`event-visual ${event.class}`}>
-        <span className="badge">{event.category}</span>
-        {event.icon}
-      </div>
+    <article className={upcoming ? "event-card" : "event-card past-event-card"}>
+      {upcoming && <button className={`wishlist-toggle ${wishlisted ? "saved" : ""}`} aria-label={wishlisted ? `Remove ${event.title} from wishlist` : `Add ${event.title} to wishlist`} aria-pressed={wishlisted} onClick={() => onWishlistToggle(event.id)}>{wishlisted ? "♥" : "♡"}</button>}
+      <Link className="event-card-link" to={`/events/${encodeURIComponent(event.id)}`} aria-label={`View details for ${event.title}`}>
+        <div className={`event-visual ${event.class || ""}`}>
+          <span className="badge">{event.category}</span>
+          {!upcoming && <span className="past-event-status">Completed</span>}
+          {event.icon}
+        </div>
 
       <div className="event-body">
         <h3>{event.title}</h3>
@@ -34,11 +43,10 @@ export function EventCard({ event, onBook }) {
 
         <div className="card-actions">
           <span className="price">{money(event.price)}</span>
-          <button className="small-btn" onClick={() => onBook(event)}>
-            Book Ticket
-          </button>
+          <span className="small-btn">View event details</span>
         </div>
       </div>
+      </Link>
     </article>
   );
 }
@@ -59,6 +67,17 @@ export function EventSearch({
         placeholder="Search events"
         aria-label="Search events"
       />
+
+      <select
+        value={filters.sort || "date-asc"}
+        onChange={(event) => setFilters({ ...filters, sort: event.target.value })}
+        aria-label="Sort events"
+      >
+        <option value="date-asc">Soonest</option>
+        <option value="date-desc">Latest</option>
+        <option value="price-asc">Price: low to high</option>
+        <option value="price-desc">Price: high to low</option>
+      </select>
 
       <select
         value={filters.category}
@@ -82,7 +101,7 @@ export function EventSearch({
         aria-label="Event date"
       />
 
-      <button>{buttonText}</button>
+      <button type="submit">{buttonText}</button>
     </form>
   );
 }

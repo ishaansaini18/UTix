@@ -19,6 +19,12 @@ export function Layout({ children, events, user, onLogout }) {
     navigate(`/events?q=${encodeURIComponent(title)}`);
   }
 
+  function confirmLogout() {
+    if (!window.confirm("Are you sure you want to log out?")) return;
+    onLogout();
+    navigate("/", { replace: true });
+  }
+
   return (
     <>
       <header className="site-header">
@@ -36,6 +42,7 @@ export function Layout({ children, events, user, onLogout }) {
             {[
               ["/", "Home"],
               ["/events", "Events"],
+              ["/wishlist", "Wishlist"],
               ["/organizer/login", "Organizers"],
               ["/#categories", "Categories"],
               ["/tickets", "My Tickets"],
@@ -65,7 +72,7 @@ export function Layout({ children, events, user, onLogout }) {
             </button>
 
             {user ? (
-              <button className="nav-btn" onClick={onLogout}>
+              <button className="nav-btn" onClick={confirmLogout}>
                 Logout
               </button>
             ) : (

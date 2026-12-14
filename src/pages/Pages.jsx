@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -10,14 +10,22 @@ import {
   EventCard,
   EventSearch,
   formatDate,
+  money,
 } from "../components/EventUI";
 import { AuthContext } from "../context/AuthContext";
+import { useSelector } from "react-redux";
+
+const API_BASE = import.meta.env.VITE_UTIX_API_BASE_URL || "http://127.0.0.1:8765/api";
 
 const initialFilters = {
   query: "",
   category: "All Categories",
   date: "",
 };
+
+function campusToday() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+}
 
 function filterEvents(events, filters) {
   return events.filter((event) => {
@@ -32,8 +40,11 @@ function filterEvents(events, filters) {
       event.category === filters.category;
 
     const matchesDate = !filters.date || event.date === filters.date;
+    const period = filters.eventStatus || "upcoming";
+    const isPastEvent = Boolean(event.date) && event.date < campusToday();
+    const matchesPeriod = period === "all" || (period === "past" ? isPastEvent : !isPastEvent);
 
-    return matchesText && matchesCategory && matchesDate;
+    return matchesText && matchesCategory && matchesDate && matchesPeriod;
   });
 }
 
@@ -49,7 +60,7 @@ function PageHero({ kicker, title, children }) {
   );
 }
 
-export function Home({ events, book }) {
+export function Home({ events, book, wishlist = [], onWishlistToggle }) {
   const [filters, setFilters] = useState(initialFilters);
   const filtered = filterEvents(events, filters);
 
@@ -104,7 +115,7 @@ export function Home({ events, book }) {
               filtered
                 .slice(0, 6)
                 .map((event) => (
-                  <EventCard key={event.id} event={event} onBook={book} />
+                  <EventCard key={event.id} event={event} onBook={book} wishlisted={wishlist.includes(event.id)} onWishlistToggle={onWishlistToggle} />
                 ))
             ) : (
               <EmptyEvents />
@@ -199,71 +210,246 @@ export function Home({ events, book }) {
   );
 }
 
-export function Events({ events, book }) {
+export function Events({ events, book, loadStatus, wishlist = [], onWishlistToggle }) {
   const [params] = useSearchParams();
   const [filters, setFilters] = useState({
     ...initialFilters,
     query: params.get("q") || "",
+    sort: "date-asc",
+    eventStatus: "upcoming",
   });
-
-  const filtered = filterEvents(events, filters);
+  const [debouncedQuery, setDebouncedQuery] = useState(filters.query);
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(filters.query), 350);
+    return () => window.clearTimeout(timer);
+  }, [filters.query]);
+  useEffect(() => setPage(1), [debouncedQuery, filters.category, filters.date, filters.sort, filters.eventStatus]);
+  const filtered = filterEvents(events, { ...filters, query: debouncedQuery }).sort((a, b) => {
+    if (filters.sort === "price-asc") return Number(a.price) - Number(b.price);
+    if (filters.sort === "price-desc") return Number(b.price) - Number(a.price);
+    const dateOrder = String(a.date).localeCompare(String(b.date));
+    return filters.sort === "date-desc" ? -dateOrder : dateOrder;
+  });
+  const pageSize = 6;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageEvents = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   return (
     <>
       <PageHero kicker="Discover campus life" title="Explore Events">
         <p>
-          Search upcoming technical, cultural, sports and workshop events, then
-          book your ticket instantly.
+          Browse upcoming and completed campus events, or filter by category,
+          date and price.
         </p>
       </PageHero>
 
       <section className="section">
         <div className="container">
           <EventSearch filters={filters} setFilters={setFilters} />
+          <label className="event-period-filter">
+            <span>Show events</span>
+            <select value={filters.eventStatus} onChange={(event) => setFilters({ ...filters, eventStatus: event.target.value })} aria-label="Show upcoming or completed events">
+              <option value="upcoming">Upcoming</option>
+              <option value="past">Completed</option>
+              <option value="all">All events</option>
+            </select>
+          </label>
+          {loadStatus === "succeeded" && <p className="muted" role="status">{events.length} events loaded.</p>}
           <div className="grid event-grid" style={{ marginTop: 30 }}>
-            {filtered.length ? (
-              filtered.map((event) => (
-                <EventCard key={event.id} event={event} onBook={book} />
+            {pageEvents.length ? (
+              pageEvents.map((event) => (
+                <EventCard key={event.id} event={event} onBook={book} wishlisted={wishlist.includes(event.id)} onWishlistToggle={onWishlistToggle} />
               ))
             ) : (
               <EmptyEvents />
             )}
           </div>
+          {filtered.length > pageSize && <div className="pagination-controls" style={{ marginTop: 22 }}>
+            <button className="small-btn secondary-btn" disabled={page === 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>Previous</button>
+            <span aria-live="polite">Page {page} of {pageCount}</span>
+            <button className="small-btn secondary-btn" disabled={page === pageCount} onClick={() => setPage((current) => Math.min(pageCount, current + 1))}>Next</button>
+          </div>}
         </div>
       </section>
     </>
   );
 }
 
-export function EventDetails({ events, book }) {
+export function WishlistPage({ events, wishlist, onWishlistToggle }) {
+  const upcomingSaved = events.filter((event) => wishlist.includes(event.id) && event.date >= campusToday());
+  return <>
+    <PageHero kicker="Saved for later" title="Events Wishlist">
+      <p>Keep the upcoming campus events you want to attend in one place.</p>
+    </PageHero>
+    <section className="section"><div className="container"><div className="grid event-grid">
+      {upcomingSaved.length ? upcomingSaved.map((event) => <EventCard key={event.id} event={event} wishlisted onWishlistToggle={onWishlistToggle} />) : <div className="empty" style={{ gridColumn: "1/-1" }}><h3>Your wishlist is empty</h3><p>Save upcoming events with the heart button to find them here.</p><Link className="btn primary" to="/events">Browse upcoming events</Link></div>}
+    </div></div></section>
+  </>;
+}
+
+export function EventDetails({ events, book, wishlist = [], onWishlistToggle }) {
   const { eventId } = useParams();
   const event = events.find((item) => item.id === eventId);
+  const { user } = useContext(AuthContext);
+  const [reviews, setReviews] = useState([]);
+  const [reviewStatus, setReviewStatus] = useState("loading");
+  const [reviewError, setReviewError] = useState("");
+  const [attendeeCount, setAttendeeCount] = useState(0);
+  const [attendeeCountIsDemo, setAttendeeCountIsDemo] = useState(false);
+  const [branch, setBranch] = useState("");
+  const [rating, setRating] = useState(0);
+  const [comment, setComment] = useState("");
+  const [reviewMessage, setReviewMessage] = useState("");
+
+  async function loadReviews() {
+    setReviewStatus("loading");
+    try {
+      const response = await fetch(API_BASE + "/feedback?eventId=" + encodeURIComponent(eventId), { headers: { Accept: "application/json" } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Feedback could not be loaded.");
+      setReviews(Array.isArray(data) ? data : data.reviews || []);
+      setAttendeeCount(Number(data.attendeeCount || 0));
+      setAttendeeCountIsDemo(Boolean(data.attendeeCountIsDemo));
+      setReviewStatus("succeeded");
+      setReviewError("");
+    } catch (error) {
+      setReviewError(error.message || "Could not connect to the feedback API.");
+      setReviewStatus("failed");
+    }
+  }
+
+  useEffect(() => { loadReviews(); }, [eventId]);
+
+  async function submitReview(submitEvent) {
+    submitEvent.preventDefault();
+    setReviewMessage("");
+    if (user?.role !== "student") {
+      setReviewMessage("Sign in with your student account to share feedback.");
+      return;
+    }
+    if (!branch.trim() || rating < 1 || !comment.trim()) {
+      setReviewMessage("Add your branch, a star rating, and a comment.");
+      return;
+    }
+    try {
+      const response = await fetch(API_BASE + "/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: new URLSearchParams({ eventId, reviewerName: user.name, reviewerEmail: user.email, branch: branch.trim(), rating: String(rating), comment: comment.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Feedback could not be saved.");
+      setReviewMessage("Thanks! Your feedback is now visible to students and organizers.");
+      setComment("");
+      await loadReviews();
+    } catch (error) {
+      setReviewMessage(error.message || "Feedback could not be saved. Please retry.");
+    }
+  }
 
   if (!event) return <NotFound />;
+  const eventCompleted = event.date < campusToday();
+  const averageRating = reviews.length ? reviews.reduce((sum, review) => sum + Number(review.rating), 0) / reviews.length : 0;
 
   return (
-    <section className="section">
-      <div className="container">
-        <article className="panel about-wrap">
-          <span className="section-kicker">{event.category}</span>
-          <h1
-            style={{ fontSize: "clamp(2.4rem,5vw,4.5rem)", margin: "12px 0" }}
-          >
-            {event.title}
-          </h1>
-          <p>{event.description}</p>
-          <p>
-            <strong>
-              {formatDate(event.date)} • {event.time} • {event.venue}
-            </strong>
-          </p>
-          <button className="btn primary" onClick={() => book(event)}>
-            Book Ticket
-          </button>
+    <>
+      <section className="page-hero event-detail-hero"><div className="container"><span className="section-kicker">{event.category} · Event details</span><h1>{event.title}</h1><p>{event.description}</p><div className="event-detail-meta"><span>📅 {formatDate(event.date)}</span><span>🕒 {event.time}</span><span>📍 {event.venue}</span><span>🎟️ {money(event.price)}</span></div>{event.date >= campusToday() ? <button className="btn primary" onClick={() => book(event)}>Book Ticket</button> : <span className="event-completed-note">This event has ended</span>}{event.date >= campusToday() && <button className={wishlist.includes(event.id) ? "btn wishlist-detail saved" : "btn wishlist-detail"} aria-pressed={wishlist.includes(event.id)} onClick={() => onWishlistToggle(event.id)}>{wishlist.includes(event.id) ? "♥ Saved to wishlist" : "♡ Add to wishlist"}</button>}</div></section>
+      <section className="section"><div className="container event-detail-grid">
+        <article className="panel event-feedback-panel"><span className="section-kicker">Student feedback</span><h2>Rate this event</h2><p className="muted">Share your branch, a five-star rating and a comment. Feedback is public to help students decide.</p>
+          {eventCompleted ? user?.role === "student" ? <form className="form review-form" onSubmit={submitReview}>
+            <label className="field"><span>Your branch</span><input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="e.g. CSE, ECE, MBA" maxLength={80} required /></label>
+            <fieldset className="rating-field"><legend>Your rating</legend><div className="star-picker" role="radiogroup" aria-label="Choose a rating from one to five stars">{[1,2,3,4,5].map((value) => <button key={value} type="button" role="radio" aria-checked={rating === value} aria-label={value + " star" + (value > 1 ? "s" : "")} className={value <= rating ? "star selected" : "star"} onClick={() => setRating(value)}>★</button>)}</div></fieldset>
+            <label className="field"><span>Comment</span><textarea value={comment} onChange={(e) => setComment(e.target.value)} minLength={3} maxLength={1000} rows={4} placeholder="What should other students know?" required /></label>
+            <button className="btn primary" type="submit">Publish feedback</button>
+            {reviewMessage && <p className="muted" role="status">{reviewMessage}</p>}
+          </form> : <p className="muted">Please <Link to="/login">sign in as a student</Link> to leave feedback.</p> : <p className="muted">Ratings open after this event has taken place.</p>}
         </article>
+        <article className="panel event-feedback-panel"><span className="section-kicker">Community rating</span><h2><span className="rating-number">{averageRating ? averageRating.toFixed(1) : "—"}</span> <span className="rating-stars" aria-label={averageRating.toFixed(1) + " out of 5 stars"}>{"★".repeat(Math.round(averageRating))}{"☆".repeat(5 - Math.round(averageRating))}</span></h2><p className="muted">{reviews.length} public {reviews.length === 1 ? "review" : "reviews"}</p>
+          {reviewStatus === "loading" ? <p className="muted" role="status">Loading feedback…</p> : reviewStatus === "failed" ? <p className="error-note" role="alert">{reviewError || "Feedback could not be loaded."} <button className="small-btn" onClick={loadReviews}>Retry</button></p> : reviews.length ? <div className="public-reviews">{reviews.map((review) => <article className="public-review" key={review.id}><div className="review-heading"><strong>{review.reviewerName}</strong><span className="rating-stars" aria-label={review.rating + " out of 5 stars"}>{"★".repeat(Number(review.rating))}{"☆".repeat(5 - Number(review.rating))}</span></div><p className="muted">{review.branch} · {formatDate(review.createdAt.slice(0,10))}</p><p>{review.comment}</p></article>)}</div> : eventCompleted ? <p className="muted">No feedback yet. Be the first student to share a rating.</p> : <p className="muted">Ratings will appear here after the event.</p>}
+        </article>
+      </div></section>
+    </>
+  );
+}
+
+export function OrganizerEventInsights({ events }) {
+  const { eventId } = useParams();
+  const [reviews, setReviews] = useState([]);
+  const [status, setStatus] = useState("loading");
+  const [attendeeCount, setAttendeeCount] = useState(0);
+  const event = events.find((item) => item.id === eventId);
+
+  async function load() {
+    setStatus("loading");
+    try {
+      const response = await fetch(API_BASE + "/feedback?eventId=" + encodeURIComponent(eventId), { headers: { Accept: "application/json" } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load event insights.");
+      setReviews(Array.isArray(data) ? data : data.reviews || []);
+      setAttendeeCount(Number(data.attendeeCount || 0));
+      setStatus("succeeded");
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  useEffect(() => { load(); }, [eventId]);
+  if (!event) return <NotFound />;
+
+  const average = reviews.length ? reviews.reduce((sum, review) => sum + Number(review.rating), 0) / reviews.length : 0;
+  const branches = Object.entries(reviews.reduce((counts, review) => {
+    const key = review.branch.trim().toUpperCase();
+    counts[key] = (counts[key] || 0) + 1;
+    return counts;
+  }, {})).sort((a, b) => b[1] - a[1]);
+  const colors = ["#ef1822", "#ffc857", "#5b8def", "#57b89a", "#ba83e8", "#f1844f", "#6ca6a1"];
+  let chartPosition = 0;
+  const pieStops = branches.map(([name, count], index) => {
+    const start = chartPosition;
+    chartPosition += count / reviews.length * 100;
+    return colors[index % colors.length] + " " + start + "% " + chartPosition + "%";
+  });
+  const pieStyle = { background: pieStops.length ? "conic-gradient(" + pieStops.join(", ") + ")" : "#333943" };
+  const attendeeLabel = event.date >= campusToday() ? "Tickets booked" : "Attendees";
+
+  return <>
+    <PageHero kicker="Organizer insights" title={event.title}>
+      <p>{formatDate(event.date)} · {event.time} · {event.venue}</p>
+    </PageHero>
+    <section className="section">
+      <div className="container organizer-dashboard">
+        <div className="dashboard-stats">
+          <article className="dashboard-stat"><span>{attendeeLabel}</span><strong>{attendeeCount}</strong></article>
+          <article className="dashboard-stat"><span>Public feedback</span><strong>{reviews.length}</strong></article>
+          <article className="dashboard-stat"><span>Average rating</span><strong>{average ? average.toFixed(1) + " / 5" : "—"}</strong></article>
+          <article className="dashboard-stat"><span>Leading department</span><strong>{branches[0]?.[0] || "No feedback yet"}</strong></article>
+        </div>
+
+        <div className="dashboard-heading">
+          <div><span className="section-kicker">Department mix</span><h2>Feedback by department</h2></div>
+        </div>
+        {status === "loading" ? <p className="muted" role="status">Loading insights…</p> :
+          status === "failed" ? <p className="error-note" role="alert">Insights could not be loaded. <button className="small-btn" onClick={load}>Retry</button></p> :
+          branches.length ? <div className="department-chart">
+            <div className="department-pie" style={pieStyle} role="img" aria-label={"Department feedback percentages: " + branches.map(([name, count]) => name + " " + Math.round(count / reviews.length * 100) + "%").join(", ")} />
+            <ul className="department-legend">{branches.map(([name, count], index) => <li key={name}><span className="legend-swatch" style={{ background: colors[index % colors.length] }} /><span>{name}</span><strong>{(count / reviews.length * 100).toFixed(1)}%</strong></li>)}</ul>
+          </div> : <div className="empty">No department feedback has been submitted yet.</div>}
+
+        <div className="dashboard-heading"><div><span className="section-kicker">Student voice</span><h2>Public comments</h2></div></div>
+        {reviews.length > 0 ? <div className="public-reviews">{reviews.map((review) => <article className="public-review" key={review.id}>
+          <div className="review-heading"><strong>{review.reviewerName} · {review.branch}</strong><span className="rating-stars">{"★".repeat(Number(review.rating))}{"☆".repeat(5 - Number(review.rating))}</span></div>
+          <p>{review.comment}</p><p className="muted">{formatDate(review.createdAt.slice(0, 10))}</p>
+        </article>)}</div> : status === "succeeded" ? <div className="empty">No feedback yet for this event.</div> : null}
+        <Link className="btn" to="/organizer/insights">All events</Link>
+        <Link className="btn" to="/organizer/dashboard">Back to organizer dashboard</Link>
       </div>
     </section>
-  );
+  </>;
+}
+
+export function OrganizerInsightsIndex({ events }) {
+  return <><PageHero kicker="Organizer showcase" title="All event insights"><p>Open any published event to review its attendee count, branch interest, star ratings and public comments.</p></PageHero><section className="section"><div className="container"><div className="grid event-grid">{events.map((event) => <article className="event-card insight-event-card" key={event.id}><div className={"event-visual " + (event.class || "")}>{event.icon || "🎟️"}<span className="badge">{event.category}</span></div><div className="event-body"><h3>{event.title}</h3><p className="muted">{formatDate(event.date)} · {event.venue}</p><Link className="small-btn insights-link" to={"/organizer/events/" + encodeURIComponent(event.id)}>Open organizer insights</Link></div></article>)}</div></div></section></>;
 }
 
 export function About() {
@@ -456,6 +642,28 @@ function Select({ label, name, options }) {
 }
 
 export function Host() {
+  const { user } = useContext(AuthContext);
+  const [submission, setSubmission] = useState({ state: "idle", message: "" });
+  async function submitProposal(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setSubmission({ state: "loading", message: "Saving your proposal to the UTix database…" });
+    const fields = Object.fromEntries(new FormData(form));
+    fields.ownerEmail = user.email;
+    try {
+      const response = await fetch(`${API_BASE}/proposals`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", Accept: "application/json" },
+        body: new URLSearchParams(fields),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "The proposal could not be saved.");
+      form.reset();
+      setSubmission({ state: "success", message: `Proposal #${result.id} is saved as pending review in the backend database.` });
+    } catch (error) {
+      setSubmission({ state: "error", message: `${error.message} Start the UTix API and try again.` });
+    }
+  }
   return (
     <>
       <PageHero kicker="For organizers" title="Host an Event">
@@ -485,9 +693,8 @@ export function Host() {
             </div>
           </div>
 
-          <StoredForm kind="utixHostRequests" title="">
-            {(submit, done) => (
-              <form className="form" onSubmit={submit}>
+          <section className="panel">
+              <form className="form" onSubmit={submitProposal}>
                 <div className="form-row">
                   <Field label="Event title" name="title" required />
                   <Select
@@ -503,7 +710,7 @@ export function Host() {
                 <Field label="Venue" name="venue" required />
                 <div className="form-row">
                   <Field label="Organizer name" name="organizer" required />
-                  <Field label="Email" name="email" type="email" required />
+                <Field label="Email" name="email" type="email" defaultValue={user.email} readOnly required />
                 </div>
                 <Field
                   label="Description"
@@ -512,14 +719,10 @@ export function Host() {
                   required
                 />
                 <button className="btn primary">Submit Proposal</button>
-                {done && (
-                  <p className="status show">
-                    Event proposal submitted for admin approval.
-                  </p>
-                )}
+                {submission.message && <p className="status show" role={submission.state === "error" ? "alert" : "status"}>{submission.message}</p>}
+                {submission.state === "error" && <button type="button" className="small-btn secondary-btn" onClick={(event) => event.currentTarget.form.requestSubmit()}>Retry</button>}
               </form>
-            )}
-          </StoredForm>
+          </section>
         </div>
       </section>
     </>
@@ -528,14 +731,23 @@ export function Host() {
 
 export function OrganizerDashboard() {
   const { user } = useContext(AuthContext);
-  const [proposals, setProposals] = useState(() => {
+  const tickets = useSelector((state) => state.tickets);
+  const [proposals, setProposals] = useState([]);
+  const [proposalLoad, setProposalLoad] = useState("loading");
+  async function loadProposals() {
+    setProposalLoad("loading");
     try {
-      return JSON.parse(localStorage.getItem("utixHostRequests")) || [];
+      const response = await fetch(`${API_BASE}/proposals?email=${encodeURIComponent(user.email)}`, { headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error("Proposal records could not be loaded.");
+      const records = await response.json();
+      setProposals(records.map((proposal) => ({ ...proposal, status: proposal.status === "APPROVED" ? "Approved" : proposal.status === "REJECTED" ? "Rejected" : "Pending review" })));
+      setProposalLoad("succeeded");
     } catch {
-      return [];
+      setProposalLoad("failed");
     }
-  });
-  const mine = proposals.filter((proposal) => proposal.ownerEmail === user.email);
+  }
+  useEffect(() => { loadProposals(); }, [user.email]);
+  const mine = proposals;
   const pendingCount = mine.filter(
     (proposal) => proposal.status === "Pending review",
   ).length;
@@ -543,12 +755,32 @@ export function OrganizerDashboard() {
     (proposal) => proposal.status === "Approved",
   ).length;
 
-  function removeProposal(id) {
-    if (!window.confirm("Remove this event proposal?")) return;
-    const updated = proposals.filter((proposal) => proposal.id !== id);
-    setProposals(updated);
-    localStorage.setItem("utixHostRequests", JSON.stringify(updated));
+  async function changeProposal(proposal, method, values = {}) {
+    try {
+      const response = await fetch(`${API_BASE}/proposals/${proposal.id}`, {
+        method,
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", Accept: "application/json" },
+        body: new URLSearchParams({ ownerEmail: user.email, ...values }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Proposal update failed.");
+      await loadProposals();
+    } catch (error) {
+      window.alert(error.message);
+    }
   }
+  function editProposal(proposal) {
+    const title = window.prompt("Event title", proposal.title);
+    if (title === null || !title.trim()) return;
+    const description = window.prompt("Event description", proposal.description);
+    if (description === null) return;
+    changeProposal(proposal, "PUT", {
+      title: title.trim(), description, category: proposal.category,
+      date: proposal.date, time: proposal.time, venue: proposal.venue,
+      organizer: proposal.organizer,
+    });
+  }
+
 
   return (
     <>
@@ -568,6 +800,9 @@ export function OrganizerDashboard() {
             </div>
             <Link className="btn primary" to="/host">
               + Create event proposal
+            </Link>
+            <Link className="btn" to="/organizer/insights">
+              Browse all event insights
             </Link>
           </div>
 
@@ -593,19 +828,21 @@ export function OrganizerDashboard() {
             </div>
           </div>
 
-          {mine.length ? (
+          {proposalLoad === "loading" ? <p className="muted" role="status">Loading proposals from the backend database…</p> : proposalLoad === "failed" ? <div className="empty" role="alert">Could not load proposals. <button className="small-btn" onClick={loadProposals}>Retry</button></div> : mine.length ? (
             <div className="proposal-list">
               {mine.map((proposal) => (
                 <article className="proposal-card" key={proposal.id}>
                   <div className="proposal-main">
                     <span className="proposal-category">
-                      {proposal.category}
+                      {proposal.category} · {proposal.source === "CONSOLE" ? "Console" : "Website"}
                     </span>
                     <h3>{proposal.title}</h3>
                     <p className="muted">
                       {proposal.date} · {proposal.time} · {proposal.venue}
                     </p>
                     <p className="muted">{proposal.description}</p>
+                    {proposal.status === "Approved" && <div className="muted"><strong>Attendees:</strong> {tickets.filter((ticket) => ticket.id === proposal.eventId).map((ticket) => ticket.attendeeName || ticket.bookingId).join(", ") || "No bookings yet"}</div>}
+                    {proposal.status === "Approved" && <Link className="small-btn insights-link" to={"/organizer/events/" + encodeURIComponent(proposal.eventId)}>View event feedback and insights</Link>}
                   </div>
                   <div className="proposal-actions">
                     <span
@@ -613,14 +850,10 @@ export function OrganizerDashboard() {
                     >
                       {proposal.status || "Pending review"}
                     </span>
-                    {proposal.status !== "Approved" && (
-                      <button
-                        className="small-btn secondary-btn"
-                        onClick={() => removeProposal(proposal.id)}
-                      >
-                        Remove
-                      </button>
-                    )}
+                    {proposal.status !== "Approved" && proposal.source === "WEB" && <>
+                      <button className="small-btn secondary-btn" onClick={() => editProposal(proposal)}>Edit</button>
+                      <button className="small-btn secondary-btn" onClick={() => { if (window.confirm("Remove this pending or rejected proposal?")) changeProposal(proposal, "DELETE"); }}>Remove</button>
+                    </>}
                   </div>
                 </article>
               ))}
@@ -638,6 +871,12 @@ export function OrganizerDashboard() {
       </section>
     </>
   );
+}
+
+export function AnalyticsDashboard({ events, tickets }) {
+  const revenue = tickets.reduce((sum, ticket) => sum + Number(ticket.price || 0), 0);
+  const ranked = [...events].map((event) => ({ ...event, bookings: tickets.filter((ticket) => ticket.id === event.id).length })).sort((a, b) => b.bookings - a.bookings);
+  return <><PageHero kicker="Analytics" title="Event performance"><p>Booking and revenue totals calculated from UTix ticket records saved in this browser.</p></PageHero><section className="section"><div className="container organizer-dashboard"><div className="dashboard-stats"><article className="dashboard-stat"><span>Total bookings</span><strong>{tickets.length}</strong></article><article className="dashboard-stat"><span>Events</span><strong>{events.length}</strong></article><article className="dashboard-stat"><span>Recorded revenue</span><strong>₹{revenue}</strong></article></div><div className="proposal-list">{ranked.map((event) => <article className="proposal-card" key={event.id}><div className="proposal-main"><h3>{event.title}</h3><p className="muted">{event.category} · {event.date}</p></div><div className="proposal-actions"><strong>{event.bookings} bookings</strong><strong>₹{tickets.filter((ticket) => ticket.id === event.id).reduce((sum, ticket) => sum + Number(ticket.price || 0), 0)} revenue</strong></div></article>)}</div><Link className="btn" to="/organizer/dashboard" style={{ marginTop: 22 }}>Back to organizer dashboard</Link></div></section></>;
 }
 
 async function hashPassword(password) {
@@ -940,8 +1179,8 @@ function OrganizerAuth({ signup }) {
   );
 }
 
-export function Login() {
-  return <Auth />;
+export function Login({ admin = false }) {
+  return <Auth admin={admin} />;
 }
 
 export function Signup() {
@@ -956,20 +1195,21 @@ export function OrganizerSignup() {
   return <OrganizerAuth signup />;
 }
 
-export function Tickets({ tickets, cancel }) {
+export function Tickets({ tickets, cancel, loadStatus = "succeeded", onRetry }) {
   return (
     <>
       <PageHero kicker="Your bookings" title="My Tickets">
         <p>
-          All tickets booked on this browser are stored here. This front-end
-          demo uses local storage.
+          Your bookings are saved in the UTix MySQL bookings table.
         </p>
       </PageHero>
 
       <section className="section">
         <div className="container">
+          {loadStatus === "loading" && <p className="muted" role="status">Loading your tickets from the database…</p>}
+          {loadStatus === "failed" && <p className="error-note" role="alert">Tickets could not be loaded from the database. <button className="small-btn" onClick={onRetry}>Retry</button></p>}
           <div className="ticket-list">
-            {tickets.length ? (
+            {loadStatus === "loading" ? null : tickets.length ? (
               tickets.map((ticket) => (
                 <article className="ticket-card" key={ticket.bookingId}>
                   <div className="ticket-date">
@@ -986,7 +1226,7 @@ export function Tickets({ tickets, cancel }) {
                   </div>
                   <button
                     className="small-btn"
-                    onClick={() => cancel(ticket.id)}
+                    onClick={() => cancel(ticket)}
                   >
                     Cancel
                   </button>

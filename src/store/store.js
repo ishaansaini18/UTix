@@ -5,7 +5,8 @@ import {
 } from "@reduxjs/toolkit";
 
 export const loadEvents = createAsyncThunk("events/loadEvents", async () => {
-  const response = await fetch("/events.json");
+  const endpoint = import.meta.env.VITE_UTIX_API_URL || "/events.json";
+  const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
   if (!response.ok) {
     throw new Error("The event list could not be loaded.");
   }
@@ -50,18 +51,42 @@ const ticketsSlice = createSlice({
     },
     removeTicket: (state, action) =>
       state.filter((ticket) => ticket.id !== action.payload),
+    setTickets: (_state, action) => action.payload,
   },
 });
 
-export const { addTicket, removeTicket } = ticketsSlice.actions;
+function readSavedWishlist() {
+  try {
+    return JSON.parse(localStorage.getItem("utixWishlist")) || [];
+  } catch {
+    return [];
+  }
+}
 
+const wishlistSlice = createSlice({
+  name: "wishlist",
+  initialState: readSavedWishlist(),
+  reducers: {
+    toggleWishlist: (state, action) => {
+      const index = state.indexOf(action.payload);
+      if (index >= 0) state.splice(index, 1);
+      else state.push(action.payload);
+    },
+  },
+});
+
+export const { addTicket, removeTicket, setTickets } = ticketsSlice.actions;
+export const { toggleWishlist } = wishlistSlice.actions;
 export const store = configureStore({
   reducer: {
     events: eventsSlice.reducer,
     tickets: ticketsSlice.reducer,
+    wishlist: wishlistSlice.reducer,
   },
 });
 
 store.subscribe(() => {
-  localStorage.setItem("utixTickets", JSON.stringify(store.getState().tickets));
+  const state = store.getState();
+  localStorage.setItem("utixTickets", JSON.stringify(state.tickets));
+  localStorage.setItem("utixWishlist", JSON.stringify(state.wishlist));
 });

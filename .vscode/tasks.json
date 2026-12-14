@@ -1,0 +1,23 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start UTix Java Console",
+      "type": "shell",
+      "command": "${workspaceFolder}\\java-console\\run-utix.cmd",
+      "options": {
+        "cwd": "${workspaceFolder}\\java-console"
+      },
+      "runOptions": {
+        "runOn": "folderOpen"
+      },
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}
